@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gesture Particle System</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+        #info { position: absolute; top: 10px; left: 10px; color: white; pointer-events: none; z-index: 10; }
+        canvas { display: block; }
+        video { display: none; }
+    </style>
+</head>
+<body>
+    <div id="info">
+        Move hand to move particles.<br>
+        <b>Pinch (Thumb + Index):</b> Change Color & Size<br>
+        <b>Open/Close Hand:</b> Morph Shape
+    </div>
+    <video id="video" playsinline></video>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        // --- Setup Three.js Scene ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        camera.position.z = 5;
+
+        // --- Particle System ---
+        const particleCount = 4000;
+        const geometry = new THREE.BufferGeometry();
+        const posArray = new Float32Array(particleCount * 3);
+        const targetArray = new Float32Array(particleCount * 3); // For morphing targets
+
+        for(let i=0; i < particleCount * 3; i++) {
+            posArray[i] = (Math.random() - 0.5) * 10;
+            targetArray[i] = posArray[i];
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const material = new THREE.PointsMaterial({
+            size: 0.03,
+            color: 0x00ffff,
+            transparent: true,
+            blending: THREE.AdditiveBlending
+        });
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // --- Shape Formulas ---
+        function setHeart() {
+            const arr = geometry.attributes.position.array;
+            for (let i = 0; i < particleCount; i++) {
+                const t = Math.random() * Math.PI * 2;
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                targetArray[i*3] = x * 0.1;
+                targetArray[i*3+1] = y * 0.1;
+                targetArray[i*3+2] = (Math.random() - 0.5) * 2;
+            }
+        }
+
+        function setSphere() {
+            for (let i = 0; i < particleCount; i++) {
+                const phi = Math.acos(-1 + (2 * i) / particleCount);
+                const theta = Math.sqrt(particleCount * Math.PI) * phi;
+                targetArray[i*3] = 2 * Math.cos(theta) * Math.sin(phi);
+                targetArray[i*3+1] = 2 * Math.sin(theta) * Math.sin(phi);
+                targetArray[i*3+2] = 2 * Math.cos(phi);
+            }
+        }
+
+        // --- Hand Tracking Logic ---
+        const videoElement = document.getElementById('video');
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                
+                // Track Index Finger Tip (Landmark 8)
+                const x = (hand[8].x - 0.5) * 10;
+                const y = -(hand[8].y - 0.5) * 10;
+                particles.position.lerp(new THREE.Vector3(x, y, 0), 0.1);
+
+                // Pinch distance (Thumb 4 to Index 8)
+                const dist = Math.hypot(hand[4].x - hand[8].x, hand[4].y - hand[8].y);
+                material.size = dist * 0.5;
+                material.color.setHSL(dist * 2, 1, 0.5);
+
+                // Morphing logic based on Palm Openness
+                const isOpen = hand[12].y < hand[9].y; // Middle finger tip vs knuckle
+                if (isOpen) setSphere(); else setHeart();
+            }
+        });
+
+        const cameraFeed = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 640, height: 480
+        });
+        cameraFeed.start();
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Smoothly morph current positions toward target positions
+            const positions = geometry.attributes.position.array;
+            for (let i = 0; i < positions.length; i++) {
+                positions[i] += (targetArray[i] - positions[i]) * 0.1;
+            }
+            geometry.attributes.position.needsUpdate = true;
+            
+            particles.rotation.y += 0.005;
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
